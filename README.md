@@ -72,6 +72,86 @@ python -m pip install httpx httpx2
 python -m unittest discover -s tests -v
 ```
 
+## Entorno local con Docker Compose
+
+En Windows, abre Docker Desktop en modo de contenedores Linux. Desde PowerShell
+en la carpeta `ovium-backend`, copia la configuración si todavía no tienes
+un archivo `.env`:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Edita `.env` y asigna a `MSSQL_SA_PASSWORD` una contraseña local de al menos
+8 caracteres que combine mayúsculas, minúsculas, números y símbolos. Puedes
+ponerla entre comillas simples para evitar que Compose interprete símbolos
+como `$`. Si ya tienes `.env`, agrega esta variable a tu archivo.
+
+Para verificar la conexión desde la API, copia el ejemplo comentado de
+`DATABASE_URL` de `.env.example` a `.env`. Quita el `#` y cambia
+`TU_CLAVE_CODIFICADA` por la contraseña de `sa` codificada para URL.
+En PowerShell puedes obtenerla con `[uri]::EscapeDataString('tu contraseña local')`.
+El ejemplo usa `master` para la prueba inicial. Para usar las rutas de la API,
+configura la base de Ovium con las migraciones aplicadas y define `JWT_SECRET`.
+
+```powershell
+docker compose up --build -d --wait
+docker compose ps
+Invoke-RestMethod http://localhost:8000/health
+```
+
+SQL Server Express conserva sus datos en el volumen `sqlserver-data`. Desde
+Windows, las herramientas de SQL Server y Alembic pueden conectarse a
+`127.0.0.1,1433`. Desde la API en Docker, el servidor es `db:1433`.
+
+`/health` verifica que la API responda por HTTP. Para verificar también el
+driver y la conexión a SQL Server usando `DATABASE_URL`, ejecuta lo siguiente
+desde PowerShell en el backend:
+
+```powershell
+docker compose exec -T api python -c "from app.config import Settings; from sqlalchemy import create_engine, text; url = Settings().database_url; assert url, 'Define DATABASE_URL en .env'; engine = create_engine(url, connect_args=dict(timeout=5)); conn = engine.connect(); result = conn.execute(text('SELECT 1')).scalar_one(); conn.close(); engine.dispose(); print(result)"
+```
+
+La consulta debe imprimir `1`.
+
+Para levantar también el portal, coloca ambos repositorios en la misma carpeta,
+con los nombres `ovium-backend` y `ovium-web`. En el repo web usa
+`feature/proyecto-web-base` o una rama que ya incluya ese proyecto, y conserva
+`http://localhost:5173` en `CORS_ORIGINS` del backend. Desde `ovium-backend`:
+
+```sh
+docker compose --profile web up --build -d --wait
+```
+
+Abre http://localhost:5173. Para ver los registros usa `docker compose logs`.
+Para detener los servicios conservando los datos usa
+`docker compose --profile web down`.
+
+## Pesajes
+
+`GET /ranchos/{rancho_id}/animales/{animal_id}/pesajes` devuelve la edad
+actual y el historial cronológico. `POST` en la misma ruta registra `fecha`,
+`tipo` y `peso` en kg. Los tipos del catálogo son `nacimiento`, `destete`,
+`120_d`, `150_d` y `evaluacion`. Se puede enviar un UUID de captura, el peso
+de evaluación y la circunferencia testicular.
+
+La edad se expresa en meses calendario completos y días sobrantes. Sin
+fecha de nacimiento, la edad es nula. La GDP se expresa en kg/día con cuatro
+decimales y se calcula contra la fecha anterior de pesaje. Cuando hay
+varios pesajes en esa fecha, se usa el primero por UUID para mantener un
+resultado estable. La primera fecha del historial tiene GDP nula. La edad
+actual usa la fecha de Ciudad de México y se recalcula en cada consulta.
+
+### Alertas de destete
+
+Aplica las migraciones con `alembic upgrade head` antes de iniciar la API.
+La API busca partos elegibles al iniciar y después cada 300 segundos.
+Configura `WEANING_ALERT_INTERVAL_SECONDS` para cambiar ese intervalo o usa
+`0` para desactivar la generación en ese proceso.
+
+- `GET /ranchos/{ranch_id}/alertas/destete` lista las alertas pendientes que ya se generaron.
+- `POST /ranchos/{ranch_id}/alertas/destete/{parto_id}/confirmar` cambia a la madre de lactancia a mantenimiento y responde con 204.
+
 ## Migraciones y datos semilla (Diana)
 
 Instala `requirements.txt` y configura `DATABASE_URL` en `.env` para una base
@@ -99,6 +179,7 @@ Revisiones, en orden:
 2. `0002_eventos`: catálogos, partos, crías, pesajes, destetes, bajas, sanidad y fotos.
 3. `0003_auditoria`: correcciones inmutables y operaciones de sincronización con ID único.
 4. `0004_ajuste_modelo`: mediciones de evaluación y lactancia de 60/75/90 días (75 por defecto).
+5. `0005_alerta_destete`: alertas de destete por parto (ver *Alertas de destete*).
 
 El [modelo ER actualizado](docs/MODELO-ER.md) describe las columnas y relaciones.
 No se usa `metadata.create_all` para desplegar. Las revisiones contienen sus
