@@ -1,8 +1,11 @@
 """Datos ficticios de desarrollo: python -m app.seed --demo."""
 import argparse
 import os
+from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, select, text
 
 from app.config import Settings
@@ -18,6 +21,15 @@ def demo_id(key):
     return str(uuid5(NAMESPACE_URL, "https://ovium.example/demo/" + key))
 
 
+def alembic_head():
+    """Revision head del repositorio, para no fijar a mano la ultima migracion."""
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    heads = ScriptDirectory.from_config(config).get_heads()
+    if len(heads) != 1:
+        raise ValueError(f"Se esperaba un solo head de Alembic y hay {len(heads)}: {', '.join(heads)}")
+    return heads[0]
+
+
 def insert_once(connection, table, values):
     existing = connection.execute(select(table).where(table.c.id == values["id"])).mappings().one_or_none()
     if existing is None:
@@ -31,8 +43,9 @@ def seed_demo(engine, password):
         raise ValueError("DEMO_PASSWORD debe tener al menos 12 caracteres")
     with engine.begin() as c:
         version = c.scalar(text("SELECT version_num FROM alembic_version"))
-        if version != "0004_ajuste_modelo":
-            raise ValueError("Ejecuta alembic upgrade head antes de cargar los datos demo")
+        head = alembic_head()
+        if version != head:
+            raise ValueError(f"La base esta en {version} y el head es {head}; ejecuta alembic upgrade head antes de cargar los datos demo")
         for name in ("Pelibuey", "Dorper", "Katahdin", "Suffolk", "Rambouillet", "Cruza"):
             insert_once(c, breeds, dict(id=demo_id("raza/" + name), nombre=name))
         for count, name in enumerate(("Simple", "Doble", "Triple", "Cuadruple", "Quintuple"), 1):
