@@ -1,7 +1,7 @@
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.exc import IntegrityError
 
 from app.models.animals import animals
@@ -30,7 +30,7 @@ def finish_lactation(connection, ranch_id, animal):
         if birth is None or birth["id"] != latest["id"]:
             return  # A historical weaning must not end a newer lactation.
         siblings = select(animals.c.id).join(birth_offspring, birth_offspring.c.animal_id == animals.c.id).where(
-            birth_offspring.c.parto_id == latest["id"], birth_offspring.c.viva.is_(True))
+            birth_offspring.c.parto_id == latest["id"], birth_offspring.c.viva == true())
     else:
         siblings = select(animals.c.id).where(animals.c.madre_id == mother_id)
     pending = siblings.where(animals.c.rancho_id == str(ranch_id), animals.c.estado == "activo",
