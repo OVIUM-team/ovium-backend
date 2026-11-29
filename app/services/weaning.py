@@ -3,7 +3,7 @@ import logging
 from contextlib import asynccontextmanager, suppress
 from datetime import date, timedelta
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, true
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.models.animals import animals
@@ -30,7 +30,7 @@ def pending_weanings():
     ).exists()
     has_live_offspring = select(birth_offspring.c.id).where(
         birth_offspring.c.parto_id == births.c.id,
-        birth_offspring.c.viva.is_(True),
+        birth_offspring.c.viva == true(),
     ).exists()
     return (
         select(
