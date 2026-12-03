@@ -24,6 +24,7 @@ from app.models.animals import animals, identifiers, removals
 from app.models.events import births, weights, weanings, photos, birth_offspring
 from app.models.audit import corrections, sync_operations
 from app.seed import seed_demo, demo_id, ROLES
+from app.services.weaning import generate_weaning_alerts
 from test_migrations import migrate
 
 
@@ -73,6 +74,7 @@ class DatabaseWorkflowTest(unittest.TestCase):
                 self.assertEqual(session["ranch_ids"], [demo_id("rancho")])
                 self.assertEqual(len(client.get("/ranchos", headers=headers).json()), 1)
                 if role == "productor":
+                    producer_headers = headers
                     bad = client.put("/ranchos/" + demo_id("rancho"), json={"nombre": "Demo", "dias_lactancia": 61}, headers=headers)
                     self.assertEqual(bad.status_code, 422)
 
@@ -89,6 +91,36 @@ class DatabaseWorkflowTest(unittest.TestCase):
             c.execute(weights.insert().values(id=weight_id, animal_id=other_id, fecha=date(2026, 11, 19),
                 tipo_pesaje_id=demo_id("pesaje/evaluacion"), peso=20, peso_evaluacion=20,
                 circunferencia_testicular=15, registrado_por=user))
+            c.execute(animals.update().where(animals.c.id == animal_id).values(estado_reproductivo="lactancia"))
+            c.execute(ranches.update().where(ranches.c.id == demo_id("rancho")).values(dias_lactancia=75))
+
+        due = date(2026, 11, 1) + timedelta(days=75)
+        alerts_path = f'/ranchos/{demo_id("rancho")}/alertas/destete'
+        with patch.object(app.state, "settings", settings), TestClient(app) as client:
+            with patch("app.routes.weaning.date") as calendar:
+                calendar.today.return_value = due - timedelta(days=1)
+                generate_weaning_alerts(self.engine, calendar.today())
+                early = client.get(alerts_path, headers=producer_headers)
+                self.assertEqual(early.status_code, 200, early.text)
+                self.assertEqual(early.json(), [])
+
+                calendar.today.return_value = due
+                generate_weaning_alerts(self.engine, due)
+                generate_weaning_alerts(self.engine, due)
+                alerts = client.get(alerts_path, headers=producer_headers)
+                self.assertEqual(alerts.status_code, 200, alerts.text)
+                self.assertEqual(alerts.json(), [
+                    {"parto_id": birth_id, "madre_id": animal_id, "fecha_destete": due.isoformat()}
+                ])
+                confirmation = client.post(f"{alerts_path}/{birth_id}/confirmar", headers=producer_headers)
+                self.assertEqual(confirmation.status_code, 204, confirmation.text)
+                remaining = client.get(alerts_path, headers=producer_headers)
+                self.assertEqual(remaining.status_code, 200, remaining.text)
+                self.assertEqual(remaining.json(), [])
+
+        with self.engine.begin() as c:
+            state = c.scalar(select(animals.c.estado_reproductivo).where(animals.c.id == animal_id))
+            self.assertEqual(state, "mantenimiento")
             c.execute(removals.insert().values(id=str(uuid4()), animal_id=other_id, fecha=date(2026,11,19), motivo="Venta", registrada_por=user))
             c.execute(animals.update().where(animals.c.id==other_id).values(estado="baja"))
         correction_id, operation_id = str(uuid4()), str(uuid4())
