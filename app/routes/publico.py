@@ -1,8 +1,9 @@
 """Consulta pública de UN animal por su código (arete, SINIIGA, folio o número de chip), sin iniciar sesión.
 
-Solo devuelve datos de registro del animal. No lista animales, no expone usuarios ni datos del
-dueño (criador, propietario), ni salud, alimento o ubicación. Hay un límite de consultas por dirección
-para que no se pueda recorrer el catálogo probando códigos.
+Solo devuelve datos de registro del animal (sexo, raza, edad, estado, identificadores, padres y número
+de crías). No lista animales ni expone datos del dueño: ni el rancho, ni criador o propietario, ni
+pesajes, salud, alimento o ubicación. Hay un límite de consultas por visitante para que no se pueda
+recorrer el catálogo probando códigos.
 """
 import re
 import time
@@ -12,8 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 
 from app.models.animals import animals, breeds, identifiers, removals
-from app.models.auth import ranches
-from app.routes.weights import age_at, history, today
+from app.routes.weights import age_at, today
 from app.services.ranch_access import database
 
 router = APIRouter(prefix="/publico", tags=["consulta pública"])
@@ -28,8 +28,17 @@ def reset_limits():
     _hits.clear()
 
 
+def viewer_ip(request: Request) -> str:
+    """IP del visitante. Detrás de CloudFront, la conexión llega desde una IP de CloudFront y la del
+    visitante es la última de X-Forwarded-For (CloudFront la agrega al final). El puerto de la API solo
+    acepta tráfico de CloudFront, así que ese valor es confiable; en local se usa la conexión directa."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    last = forwarded.split(",")[-1].strip() if forwarded else ""
+    return last or (request.client.host if request.client else "desconocido")
+
+
 def check_rate(request: Request):
-    host = request.client.host if request.client else "desconocido"
+    host = viewer_ip(request)
     now = time.monotonic()
     hits = _hits[host]
     while hits and now - hits[0] > WINDOW:
@@ -80,9 +89,8 @@ def find_animal(codigo: str, engine=Depends(database)):
         if len(found) > 1:
             raise HTTPException(409, "El código coincide con más de un animal; usa el arete o el SINIIGA completo")
         animal = connection.execute(
-            select(animals, breeds.c.nombre.label("raza"), ranches.c.nombre.label("rancho"))
-            .select_from(animals.join(ranches, ranches.c.id == animals.c.rancho_id)
-                         .outerjoin(breeds, breeds.c.id == animals.c.raza_id))
+            select(animals, breeds.c.nombre.label("raza"))
+            .select_from(animals.outerjoin(breeds, breeds.c.id == animals.c.raza_id))
             .where(animals.c.id == found[0])
         ).mappings().one()
         removal = None
@@ -96,12 +104,11 @@ def find_animal(codigo: str, engine=Depends(database)):
         offspring = connection.scalar(select(func.count()).select_from(animals).where(
             (animals.c.madre_id == animal["id"]) | (animals.c.padre_id == animal["id"])))
         return {
-            "id": animal["id"], "sexo": animal["sexo"], "raza": animal["raza"], "rancho": animal["rancho"],
+            "id": animal["id"], "sexo": animal["sexo"], "raza": animal["raza"],
             "fecha_nacimiento": animal["fecha_nacimiento"], "estado": animal["estado"],
             "estado_reproductivo": animal["estado_reproductivo"],
             "baja": dict(removal) if removal else None,
             "identificadores": identifiers_of(connection, animal["id"]),
             "madre": parents["madre"], "padre": parents["padre"], "crias": offspring,
             "edad_actual": age_at(animal["fecha_nacimiento"], today()),
-            "pesajes": history(connection, animal["id"], animal["fecha_nacimiento"]),
         }

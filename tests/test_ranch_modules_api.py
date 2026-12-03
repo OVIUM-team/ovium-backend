@@ -276,8 +276,7 @@ class RanchModulesApiTest(unittest.TestCase):
             self.assertEqual(animal["id"], self.ids["a"])
         self.assertEqual({i["valor"] for i in animal["identificadores"]}, {"MX-5521", "A-1001"})
         self.assertEqual(animal["fecha_nacimiento"], "2026-01-01")
-        self.assertEqual(animal["pesajes"], [])
-        for secret in ("criador", "propietario", "rancho_id", "usuario_id", "password_hash"):
+        for secret in ("criador", "propietario", "rancho", "rancho_id", "pesajes", "usuario_id", "password_hash"):
             self.assertNotIn(secret, animal)
         self.assertEqual(self.find("NO-EXISTE").status_code, 404)
         self.assertEqual(self.find("%20---%20").status_code, 422)
@@ -293,6 +292,14 @@ class RanchModulesApiTest(unittest.TestCase):
         codes = [self.find("A-1001").status_code for _ in range(31)]
         self.assertEqual(codes[:30], [200] * 30)
         self.assertEqual(codes[30], 429)
+
+    def test_public_lookup_limits_by_viewer_ip_behind_cloudfront(self):
+        # Detrás de CloudFront todas las peticiones llegan desde IPs de CloudFront; la IP real del
+        # visitante es la última de X-Forwarded-For. Un visitante agotado no bloquea a otro.
+        first = lambda: self.client.get("/publico/animales/A-1001", headers={"X-Forwarded-For": "1.1.1.1"})
+        other = lambda: self.client.get("/publico/animales/A-1001", headers={"X-Forwarded-For": "9.9.9.9, 2.2.2.2"})
+        self.assertEqual([first().status_code for _ in range(31)][-1], 429)
+        self.assertEqual(other().status_code, 200)
 
 
 if __name__ == "__main__":
