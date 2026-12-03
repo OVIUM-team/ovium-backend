@@ -62,6 +62,20 @@ def upgrade():
             OR EXISTS (SELECT 1 FROM correccion c WHERE c.parto_id = d.id))
         BEGIN THROW 50003, 'Conserve el parto original; registre una correccion.', 1; END
         END""")
+    elif op.get_bind().dialect.name == "postgresql":
+        op.execute("""CREATE FUNCTION fn_correccion_inmutable() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'Las correcciones son inmutables; agregue otra correccion.'; END $$""")
+        op.execute("CREATE TRIGGER tr_correccion_inmutable BEFORE UPDATE OR DELETE ON correccion FOR EACH ROW EXECUTE FUNCTION fn_correccion_inmutable()")
+        op.execute("""CREATE FUNCTION fn_parto_original() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF OLD.bloqueado OR OLD.cierre_edicion <= CURRENT_TIMESTAMP
+               OR EXISTS (SELECT 1 FROM correccion c WHERE c.parto_id = OLD.id) THEN
+                RAISE EXCEPTION 'Conserve el parto original; registre una correccion.';
+            END IF;
+            IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+            RETURN NEW;
+        END $$""")
+        op.execute("CREATE TRIGGER tr_parto_original BEFORE UPDATE OR DELETE ON parto FOR EACH ROW EXECUTE FUNCTION fn_parto_original()")
     elif op.get_bind().dialect.name == "sqlite":
         for action in ("UPDATE", "DELETE"):
             op.execute(f"""CREATE TRIGGER tr_correccion_{action.lower()} BEFORE {action} ON correccion
@@ -75,6 +89,11 @@ def downgrade():
     if op.get_bind().dialect.name == "mssql":
         op.execute("DROP TRIGGER tr_parto_original")
         op.execute("DROP TRIGGER tr_correccion_inmutable")
+    elif op.get_bind().dialect.name == "postgresql":
+        op.execute("DROP TRIGGER tr_parto_original ON parto")
+        op.execute("DROP TRIGGER tr_correccion_inmutable ON correccion")
+        op.execute("DROP FUNCTION fn_parto_original()")
+        op.execute("DROP FUNCTION fn_correccion_inmutable()")
     elif op.get_bind().dialect.name == "sqlite":
         for table in ("parto", "correccion"):
             for action in ("update", "delete"):
