@@ -32,7 +32,7 @@ identifiers = Table(
 )
 official = identifiers.c.tipo.in_(("arete", "SINIIGA"))
 Index("uq_identificador_oficial", identifiers.c.tipo, identifiers.c.valor, unique=True,
-      sqlite_where=official, mssql_where=official)
+      sqlite_where=official, mssql_where=official, postgresql_where=official)
 removals = Table(
     "baja", metadata,
     Column("id", uuid, primary_key=True),
