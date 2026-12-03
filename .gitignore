@@ -218,3 +218,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Exportación de datos reales de un rancho (no se sube a GitHub)
+exportacion_neon.json
